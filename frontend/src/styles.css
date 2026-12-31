@@ -221,6 +221,8 @@ td code,.import-note code{font:10px ui-monospace,SFMono-Regular,Consolas,monospa
 .input-wrap input{height:100%;width:100%;border:0;outline:0;background:transparent;color:#344239;font-size:10px}
 .input-wrap input::placeholder{color:#a3aaa3}
 .lock-symbol{font-size:9px;color:#9aa39a}
+.password-toggle{width:28px;height:28px;margin-right:-6px;border:0;background:transparent;color:#879287;display:grid;place-items:center;cursor:pointer;border-radius:4px}
+.password-toggle:hover{background:#f1f4ef;color:#4d6b43}
 .primary-button.login-submit{height:40px;width:100%;margin-top:2px}
 .login-submit svg{margin-left:auto}
 .form-error{font-size:10px;color:#a33e31;background:#fff2ef;border:1px solid #f2d3cd;border-radius:5px;padding:8px 9px}
@@ -253,6 +255,8 @@ td code,.import-note code{font:10px ui-monospace,SFMono-Regular,Consolas,monospa
 .scanner-secure{display:flex;align-items:center;gap:4px;color:#94a28b;font-size:7px;letter-spacing:.7px}
 .camera-frame{height:188px;position:relative;overflow:hidden;border-radius:7px;background:#17271c}
 .camera-frame video{width:100%;height:100%;object-fit:cover}
+.barcode-camera{width:100%;height:100%}
+.barcode-camera video{width:100%!important;height:100%!important;object-fit:cover}
 .camera-placeholder{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,#20392a 0,#17271c 70%);color:#fff}
 .camera-icon{width:44px;height:44px;border-radius:50%;background:#ffffff13;color:#d9ffaa;display:grid;place-items:center;margin-bottom:8px}
 .camera-placeholder strong{font:600 11px Manrope,sans-serif}

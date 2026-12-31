@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Activity, ArrowDownToLine, ArrowLeft, ArrowRight, BadgeCheck, Camera, Check, CheckCircle2,
-  ChevronDown, CircleHelp, Clock3, FileBadge2, Flag, LayoutDashboard, LogOut, Mail,
+  ChevronDown, CircleHelp, Clock3, Eye, EyeOff, FileBadge2, Flag, LayoutDashboard, LogOut, Mail,
   Menu, Search, ShieldCheck, Sparkles, TicketCheck, Users, X,
 } from "lucide-react";
 import { api, type Category, type Overview, type Participant, type Role } from "./api";
+import { Html5Qrcode } from "html5-qrcode";
 
 type LoginResult = { access_token: string; role: Role; username: string };
 type ScanResult = { message: string; participant: Participant };
@@ -68,6 +69,7 @@ function LoginScreen({ onLogin }: { onLogin: (result: LoginResult) => void }) {
   const [role, setRole] = useState<Role>("admin");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -93,7 +95,7 @@ function LoginScreen({ onLogin }: { onLogin: (result: LoginResult) => void }) {
     <div className="login-panel"><div className="login-panel-inner"><div className="mobile-brand brand"><div className="brand-mark"><Activity size={20} /></div><span>stride<span className="brand-dot">.</span></span></div><div className="login-heading"><span className="eyebrow dark-eyebrow">WELCOME TO EVENT DAY</span><h2>Sign in to your<br />workspace<span className="brand-dot">.</span></h2><p>Choose your access to get started.</p></div>
       <div className="role-picker"><button className={role === "admin" ? "role-option role-active" : "role-option"} onClick={() => { setRole("admin"); setError(""); }}><ShieldCheck size={17} />Admin</button><button className={role === "volunteer" ? "role-option role-active" : "role-option"} onClick={() => { setRole("volunteer"); setError(""); }}><TicketCheck size={17} />Volunteer</button></div>
       <form className="login-form" onSubmit={submit}><label>{role === "admin" ? "Admin username" : "Volunteer username"}<div className="input-wrap"><Users size={17} /><input autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Enter your username" required /></div></label>
-        <label>Password<div className="input-wrap"><span className="lock-symbol">●</span><input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" required /></div></label>
+        <label>Password<div className="input-wrap"><span className="lock-symbol">●</span><input type={showPassword ? "text" : "password"} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" required /><button type="button" className="password-toggle" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? "Hide password" : "Show password"} title={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
         {error && <div className="form-error">{error}</div>}<button className="primary-button login-submit" disabled={busy}>{busy ? "Signing in..." : "Continue"}<ArrowRight size={17} /></button>
       </form><div className="login-foot"><span><ShieldCheck size={14} />Secure event access</span><span>Need help? <a href="mailto:operations@stride.run">Contact support</a></span></div>
     </div></div>
@@ -208,7 +210,7 @@ function CertificatesPage() {
   </section>;
 }
 
-function parseBarcode(raw: string): { uid: string; email: string } | null {
+function parseBarcode(raw: string): { uid: string; email?: string } | null {
   const value = raw.trim();
   if (!value) return null;
   try {
@@ -227,7 +229,9 @@ function parseBarcode(raw: string): { uid: string; email: string } | null {
     if (uid) return { uid, email: parts[emailIndex] };
   }
   const match = value.match(/^(.+?)\s+([^\s@]+@[^\s@]+\.[^\s@]+)$/);
-  return match ? { uid: match[1].trim(), email: match[2].trim() } : null;
+  if (match) return { uid: match[1].trim(), email: match[2].trim() };
+  if (/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value)) return { uid: value };
+  return null;
 }
 
 function VolunteerScreen({ username, onSignOut }: { username: string; onSignOut: () => void }) {
@@ -237,16 +241,28 @@ function VolunteerScreen({ username, onSignOut }: { username: string; onSignOut:
   const [busy, setBusy] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState("");
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const scannerRef = useRef<Html5Qrcode | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const stopCamera = useCallback(() => {
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = null;
+  const stopCamera = useCallback(async () => {
+    if (scannerRef.current) {
+      try {
+        await scannerRef.current.stop();
+        scannerRef.current.clear();
+      } catch {
+        // The scanner may already have stopped after a successful scan.
+      }
+      scannerRef.current = null;
+    }
     setCameraOn(false);
   }, []);
-  useEffect(() => () => { streamRef.current?.getTracks().forEach((track) => track.stop()); }, []);
+  useEffect(() => () => {
+    if (scannerRef.current) {
+      void scannerRef.current.stop().catch(() => {});
+      scannerRef.current.clear();
+      scannerRef.current = null;
+    }
+  }, []);
   const submitScan = async (event?: FormEvent, value = barcode) => {
     event?.preventDefault();
     const parsed = parseBarcode(value);
@@ -262,27 +278,28 @@ function VolunteerScreen({ username, onSignOut }: { username: string; onSignOut:
   };
   const startCamera = async () => {
     setCameraError("");
-    if (!("BarcodeDetector" in window)) { setCameraError("Barcode scanning is not supported in this browser. Use the scanner input below."); return; }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError("Camera access is unavailable. Check browser permissions or use the scanner input.");
+      return;
+    }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } });
-      streamRef.current = stream;
-      if (videoRef.current) videoRef.current.srcObject = stream;
       setCameraOn(true);
-      type Detector = { detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue: string }>> };
-      const DetectorClass = (window as Window & { BarcodeDetector?: new (options?: { formats: string[] }) => Detector }).BarcodeDetector;
-      if (!DetectorClass) return;
-      const detector = new DetectorClass({ formats: ["qr_code", "code_128", "code_39", "ean_13", "upc_a"] });
-      const scan = async () => {
-        if (!streamRef.current || !videoRef.current) return;
-        try {
-          const codes = await detector.detect(videoRef.current);
-          if (codes[0]?.rawValue) { stopCamera(); setBarcode(codes[0].rawValue); void submitScan(undefined, codes[0].rawValue); return; }
-        } catch { /* Keep the camera active and let the next frame retry. */ }
-        window.setTimeout(() => void scan(), 220);
-      };
-      void scan();
-    } catch {
-      setCameraError("Camera access is unavailable. Check your browser permissions or use the scanner input.");
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+      const scanner = new Html5Qrcode("barcode-camera");
+      scannerRef.current = scanner;
+      await scanner.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 250, height: 250 } },
+        (decodedValue) => {
+          void stopCamera();
+          setBarcode(decodedValue);
+          void submitScan(undefined, decodedValue);
+        },
+        () => {},
+      );
+    } catch (err) {
+      setCameraOn(false);
+      setCameraError(err instanceof Error ? err.message : "Camera access is unavailable. Check browser permissions or use the scanner input.");
     }
   };
 
@@ -290,11 +307,11 @@ function VolunteerScreen({ username, onSignOut }: { username: string; onSignOut:
     <main className="scanner-main"><div className="scanner-heading"><div className="eyebrow dark-eyebrow">RACE DAY · VOLUNTEER STATION</div><h1>Ready when<br /><em>they are.</em></h1><p>Scan a runner’s barcode to keep the race moving.</p></div>
       <div className="stage-toggle"><button className={stage === "checkin" ? "stage-selected" : ""} onClick={() => { setStage("checkin"); setMessage(null); }}><TicketCheck size={16} />Start check-in</button><button className={stage === "finish" ? "stage-selected" : ""} onClick={() => { setStage("finish"); setMessage(null); }}><Flag size={16} />Finish line</button></div>
       <div className="scanner-card">
-        <div className="scanner-instructions"><div className="scan-step"><span>01</span><div><strong>{stage === "checkin" ? "Scan to check in" : "Scan at the finish"}</strong><small>{stage === "checkin" ? "Read the UID + email on the runner’s barcode." : "Record this participant as across the finish line."}</small></div></div><span className="scanner-secure"><ShieldCheck size={14} />SECURE SCAN</span></div>
-        <div className={`camera-frame ${cameraOn ? "camera-active" : ""}`}>{cameraOn ? <><video ref={videoRef} autoPlay playsInline muted /><div className="scan-reticle"><i /><i /><i /><i /></div><button className="camera-close" onClick={stopCamera}><X size={17} /></button><span className="camera-hint"><span className="live-dot" />Center the participant barcode</span></> : <><div className="camera-placeholder"><div className="camera-icon"><Camera size={24} /></div><strong>Camera scanner</strong><span>Use your device camera to scan a barcode</span><button className="outline-button" onClick={() => void startCamera()}><Camera size={15} />Open camera</button></div></>}</div>
+        <div className="scanner-instructions"><div className="scan-step"><span>01</span><div><strong>{stage === "checkin" ? "Scan to check in" : "Scan at the finish"}</strong><small>{stage === "checkin" ? "Read the UID; email is optional if printed." : "Record this participant as across the finish line."}</small></div></div><span className="scanner-secure"><ShieldCheck size={14} />SECURE SCAN</span></div>
+        <div className={`camera-frame ${cameraOn ? "camera-active" : ""}`}>{cameraOn ? <><div id="barcode-camera" className="barcode-camera" /><button className="camera-close" onClick={() => void stopCamera()}><X size={17} /></button><span className="camera-hint"><span className="live-dot" />Center the participant barcode</span></> : <><div className="camera-placeholder"><div className="camera-icon"><Camera size={24} /></div><strong>Camera scanner</strong><span>Use your device camera to scan a barcode</span><button className="outline-button" onClick={() => void startCamera()}><Camera size={15} />Open camera</button></div></>}</div>
         {cameraError && <div className="scanner-warning">{cameraError}</div>}
         <div className="or-divider"><span />OR USE A BARCODE SCANNER<span /></div>
-        <form className="barcode-form" onSubmit={(event) => void submitScan(event)}><label className="field-label" htmlFor="barcode-input">Barcode value <span>UID + email</span></label><div className="barcode-input-wrap"><input id="barcode-input" ref={inputRef} autoFocus autoComplete="off" value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Scan barcode or type UID,email" /><span className="enter-hint">↵ ENTER</span></div><button className="primary-button scan-submit" disabled={busy}>{busy ? "Recording scan..." : stage === "checkin" ? "Confirm check-in" : "Record finish"}<ArrowRight size={16} /></button></form>
+        <form className="barcode-form" onSubmit={(event) => void submitScan(event)}><label className="field-label" htmlFor="barcode-input">Barcode value <span>UID or UID + email</span></label><div className="barcode-input-wrap"><input id="barcode-input" ref={inputRef} autoFocus autoComplete="off" value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Scan barcode or type UID,email" /><span className="enter-hint">↵ ENTER</span></div><button className="primary-button scan-submit" disabled={busy}>{busy ? "Recording scan..." : stage === "checkin" ? "Confirm check-in" : "Record finish"}<ArrowRight size={16} /></button></form>
         {message && <div className={`scan-result ${message.kind}`}><div className="result-icon">{message.kind === "success" ? <Check size={20} /> : <X size={20} />}</div><div><strong>{message.kind === "success" ? message.participant?.name : "Scan not recorded"}</strong><span>{message.text}</span>{message.participant && <small>{message.participant.uid} · {message.participant.category} · {message.participant.email}</small>}</div></div>}
       </div><p className="volunteer-help"><Mail size={14} />Having trouble? Ask your event lead for help.</p>
     </main><div className="scanner-bottom"><span>STRIDE RIVERSIDE MARATHON</span><span>EVERY SCAN COUNTS <span className="brand-dot">✳</span></span></div>
